@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Encrypt Config Value</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    body { margin: 16px; max-width: 900px; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 12px; margin-top: 12px; }
+    label { display:block; font-size: 12px; opacity: .85; margin-top: 10px; }
+    input, textarea { width: 100%; padding: 8px; margin-top: 6px; border: 1px solid #ccc; border-radius: 10px; font: inherit; }
+    textarea { min-height: 180px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    button { padding: 10px 12px; border: 1px solid #bbb; background: #f7f7f7; border-radius: 10px; cursor: pointer; margin-top: 12px; }
+    .muted { font-size: 12px; opacity: .8; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Encrypt a config value (fixed-length)</h1>
+
+  <div class="card">
+    <label>Secret value to encrypt (e.g., Google Maps API key)</label>
+    <input id="secret" type="text" placeholder="AIza…" />
+
+    <label>Passcode</label>
+    <input id="passcode" type="password" placeholder="Passcode…" />
+
+    <label>Fixed padded plaintext size (bytes)</label>
+    <input id="padBytes" type="number" value="128" min="32" step="16" />
+
+    <label>PBKDF2 iterations</label>
+    <input id="iters" type="number" value="200000" min="50000" step="10000" />
+
+    <button id="btnEncrypt">Encrypt → Generate encrypted-config.js snippet</button>
+
+    <div class="muted">
+      Output ciphertext size will be constant: (padBytes + 16) bytes (AES-GCM tag included), regardless of secret length.
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Paste into encrypted-config.js:</label>
+    <textarea id="out" readonly></textarea>
+  </div>
+
+  <script src="./crypto-util.js"></script>
+  <script>
+    document.getElementById("btnEncrypt").addEventListener("click", async () => {
+      const secret = document.getElementById("secret").value || "";
+      const passcode = document.getElementById("passcode").value || "";
+      const padBytes = parseInt(document.getElementById("padBytes").value, 10);
+      const iters = parseInt(document.getElementById("iters").value, 10);
+
+      const out = document.getElementById("out");
+      out.value = "";
+
+      if (!secret.trim()) return out.value = "Enter a secret value.";
+      if (!passcode.trim()) return out.value = "Enter a passcode.";
+      if (!Number.isFinite(padBytes) || padBytes < 32) return out.value = "padBytes must be >= 32.";
+      if (!Number.isFinite(iters) || iters < 50000) return out.value = "iters must be >= 50000.";
+
+      try {
+        const blob = await encryptFixedSecret({ secret, passcode, padBytes, iterations: iters });
+        out.value =
+`// encrypted-config.js
+window.ENCRYPTED_CONFIG = ${JSON.stringify(blob, null, 2)};`;
+      } catch (e) {
+        out.value = e.message || "Encryption failed.";
+      }
+    });
+  </script>
+</body>
+</html>

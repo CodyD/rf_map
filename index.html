@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RF Link Planner (Google Elevation + FSPL + Fresnel)</title>
+  <label>Passcode (decrypts Google API key)</label>
+  <input id="passcode" type="password" placeholder="Enter passcode…" />
+  <div class="actions" style="margin-top:10px;">
+    <button id="btnUnlock">Unlock map</button>
+    <span id="unlockStatus" class="muted"></span>
+  </div>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    body { margin: 16px; max-width: 1200px; }
+    h1 { margin: 0 0 10px; font-size: 20px; }
+    .muted { font-size: 12px; opacity: .8; }
+    .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; }
+    .card { border: 1px solid #ddd; border-radius: 12px; padding: 12px; }
+    #map { width: 100%; height: 420px; border-radius: 12px; border: 1px solid #ddd; }
+    label { display:block; font-size: 12px; opacity: .85; margin-top: 10px; }
+    input, textarea, select { width: 100%; padding: 8px; margin-top: 6px; border: 1px solid #ccc; border-radius: 10px; font: inherit; }
+    textarea { min-height: 150px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .actions { display:flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    button { padding: 10px 12px; border: 1px solid #bbb; background: #f7f7f7; border-radius: 10px; cursor: pointer; }
+    button:hover { background: #f0f0f0; }
+    .out { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 12px; }
+    .warn { color: #7a4b00; }
+    .bad { color: #8a0000; }
+    .good { color: #005a00; }
+    .neutral { color: inherit; }
+    #elevChart { display:block; border:1px solid #eee; border-radius:10px; }
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display:none; }
+
+  </style>
+</head>
+<body>
+  <h1>Antenna Link Plan</h1>
+  <div class="grid" style="margin-top:12px;">
+    <div class="card">
+      <div id="map"></div>
+      <div class="muted" style="margin-top:8px;">
+        Click map to set TX then RX. Drag markers to adjust. “Fetch profile” samples the straight-line path.
+      </div>
+
+      <div class="actions">
+        <button id="btnFetch">Fetch terrain profile (Google)</button>
+        <button id="btnCalc">Calculate link</button>
+        <button id="btnClear">Clear TX/RX</button>
+      </div>
+
+      <!-- Elevation chart + collapsible/resizable CSV -->
+      <div class="card" style="margin-top:10px; padding:10px;">
+        <div style="font-weight:600; margin-bottom:6px;">Elevation Profile</div>
+        <canvas id="elevChart" style="width:100%; height:220px;"></canvas>
+        <div class="muted" style="margin-top:6px;">
+          Distance vs elevation along the straight-line path.
+        </div>
+      </div>
+
+      <details class="card" style="margin-top:10px; padding:10px;">
+        <summary style="cursor:pointer; font-weight:600;">
+          Terrain profile CSV (click to expand)
+        </summary>
+
+        <div class="muted" style="margin-top:6px;">
+          Format: <code>distance_m,terrain_elev_m</code>. First row = 0 m at TX end.
+        </div>
+
+        <textarea
+          id="profileCsv"
+          placeholder="Click “Fetch terrain profile” to fill this."
+          style="margin-top:10px; min-height:90px; height:120px; resize:vertical;"
+        ></textarea>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2 style="margin:0 0 8px; font-size:16px;">Inputs</h2>
+
+      <div class="row">
+        <div>
+          <label>Frequency (MHz)</label>
+          <input id="freqMHz" type="number" value="915" step="0.1" />
+        </div>
+        <div>
+          <label>Receiver threshold (dBm) (sensitivity + margin)</label>
+          <input id="rxThreshDbm" type="number" value="-135" step="0.1" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>TX power (dBm)</label>
+          <input id="txPowerDbm" type="number" value="21" step="0.1" />
+        </div>
+        <div>
+          <label>TX antenna gain (dBi)</label>
+          <input id="txGainDbi" type="number" value="5" step="0.1" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>RX antenna gain (dBi)</label>
+          <input id="rxGainDbi" type="number" value="3.5" step="0.1" />
+        </div>
+        <div>
+          <label>TX cable/connector loss (dB)</label>
+          <input id="txLossDb" type="number" value="0.1" step="0.1" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>RX cable/connector loss (dB)</label>
+          <input id="rxLossDb" type="number" value="0.1" step="0.1" />
+        </div>
+        <div>
+          <label>Fresnel clearance rule</label>
+          <select id="fresnelRule">
+            <option value="0.6" selected>60% (recommended)</option>
+            <option value="0.4">40%</option>
+            <option value="1.0">100% (very strict)</option>
+            <option value="0.0">0% (ignore Fresnel)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>TX antenna height above ground (m)</label>
+          <input id="txH_m" type="number" value="10" step="0.1" />
+        </div>
+        <div>
+          <label>RX antenna height above ground (m)</label>
+          <input id="rxH_m" type="number" value="10" step="0.1" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Elevation samples (along path)</label>
+          <input id="samples" type="number" value="256" step="1" min="10" />
+        </div>
+        <div>
+          <label>Units</label>
+          <select id="units">
+            <option value="m" selected>meters</option>
+            <option value="ft">feet</option>
+          </select>
+        </div>
+      </div>
+
+      <h2 style="margin:14px 0 8px; font-size:16px;">Results</h2>
+	  <div class="card" style="margin-top:10px; padding:10px;">
+  <div style="font-weight:600; margin-bottom:6px;">Margin Rating Guide (based on Link Margin)</div>
+  <table style="width:100%; border-collapse:collapse; font-size:12px;">
+    <thead>
+      <tr>
+        <th style="text-align:left; border-bottom:1px solid #ddd; padding:6px;">Rating</th>
+        <th style="text-align:left; border-bottom:1px solid #ddd; padding:6px;">Link Margin (dB)</th>
+        <th style="text-align:left; border-bottom:1px solid #ddd; padding:6px;">What it usually means</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td style="padding:6px;"><span class="good">Excellent</span></td>
+        <td style="padding:6px;">≥ 20 dB</td>
+        <td style="padding:6px;">Very robust under typical variability</td>
+      </tr>
+      <tr>
+        <td style="padding:6px;"><span class="good">Nominal</span></td>
+        <td style="padding:6px;">10–20 dB</td>
+        <td style="padding:6px;">Generally reliable; occasional fades possible</td>
+      </tr>
+      <tr>
+        <td style="padding:6px;"><span class="warn">Marginal</span></td>
+        <td style="padding:6px;">0–10 dB</td>
+        <td style="padding:6px;">May work, but sensitive to weather/foliage/multipath</td>
+      </tr>
+      <tr>
+        <td style="padding:6px;"><span class="bad">Bad</span></td>
+        <td style="padding:6px;">&lt; 0 dB</td>
+        <td style="padding:6px;">Unreliable / likely fails</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="muted" style="margin-top:8px;">
+    Note: Fresnel clearance can override this — a strong margin with poor Fresnel can still be unstable.
+  </div>
+</div>
+
+      <div id="output" class="out"></div>
+    </div>
+  </div>
+
+<script src="./crypto-util.js"></script>
+<script src="./encrypted-config.js"></script>
+<script src="./app.js"></script>
+
+</body>
+</html>
